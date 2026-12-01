@@ -1,0 +1,34 @@
+# --- secrets: NEVER commit these ---
+android/key.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.p8
+**/*.pem
+**/google-services.json
+**/GoogleService-Info.plist
+lib/firebase_options.dart
+*-firebase-adminsdk-*.json
+*service-account*.json
+.env
+.env.*
+# --- Flutter / build output / app files ---
+.dart_tool/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+.gradle/
+local.properties
+Pods/
+Payload/
+.idea/
+.vscode/
+*.iml
+.DS_Store
+firebase-debug.log
+.firebase/
+*.apk
+*.aab
+*.ipa
+*.zip

@@ -1,0 +1,47 @@
+name: campus_connect
+description: "Campus notices, exam papers, rent rooms, and restaurants for Purwanchal Campus."
+publish_to: 'none'
+version: 1.0.1+2
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.6
+
+  # ---- Firebase ----
+  firebase_core: ^3.6.0
+  firebase_auth: ^5.3.1
+  cloud_firestore: ^5.4.4
+  google_sign_in: ^6.2.1
+
+  # ---- State management ----
+  provider: ^6.1.2
+
+  # ---- UI / UX polish ----
+  cached_network_image: ^3.4.1      # smooth, cached list/grid images — no re-download flicker
+  shimmer: ^3.0.0                    # skeleton loading placeholders instead of blank/jank
+  flutter_rating_bar: ^4.0.1         # star rating widget for rooms/restaurants
+  google_fonts: ^6.2.1
+  # ---- Files ----
+  file_picker: ^12.2.0               # picking PDFs to upload (exam papers)
+  # ---- Utilities ----
+  intl: ^0.19.0                      # date formatting (exam paper date sections)
+  image_picker: ^1.1.2               # room/restaurant photos
+  url_launcher: ^6.3.0                # tap-to-call landlord/restaurant
+  webview_flutter: ^4.10.0            # in-app browser for notice board links
+  http: ^1.6.0
+  firebase_messaging: ^15.2.10
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/

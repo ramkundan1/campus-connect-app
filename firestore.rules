@@ -1,0 +1,261 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Any logged-in account, verified or not. Used ONLY for a person's own
+    // profile record, which has to exist before they can verify their email.
+    function isAuthed() {
+      return request.auth != null;
+    }
+
+    // A logged-in account that has PROVEN its email: Google accounts always
+    // have; email/password accounts must have tapped the verification link.
+    // Everything except the profile record below requires this.
+    function isSignedIn() {
+      return request.auth != null
+          && (request.auth.token.firebase.sign_in_provider != 'password'
+              || request.auth.token.email_verified == true);
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Like isOwner, but also true for an email account that hasn't verified yet.
+    function isOwnProfileAuthed(userId) {
+      return isAuthed() && request.auth.uid == userId;
+    }
+
+    function myRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && myRole() == 'admin';
+    }
+
+    function isBusiness() {
+      return isSignedIn() && myRole() == 'business';
+    }
+
+    // An owner may change ONLY the listed fields. Rating summary,
+    // ownerId, createdAt, etc. are deliberately not editable by them.
+    function changesOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    // An owner can never mark their own listing verified. They CAN
+    // set it back to unverified (an edit re-enters the approval queue).
+    function verifiedNotRaised() {
+      return request.resource.data.verified == resource.data.verified
+          || request.resource.data.verified == false;
+    }
+
+    // A listing's rating summary may be bumped by any signed-in user, but
+    // ONLY as part of creating their own first review of that listing in
+    // the same write: count goes up by exactly one, the average stays
+    // within 1-5, and nothing else on the listing changes. (Review IDs are
+    // <type>_<listingId>_<reviewerUid>, so "my review exists after this
+    // write but not before" means this really is my first one.)
+    function isRatingBump(type, targetId) {
+      return isSignedIn()
+          && changesOnly(['avgRating', 'ratingCount'])
+          && request.resource.data.ratingCount == resource.data.ratingCount + 1
+          && request.resource.data.avgRating >= 1
+          && request.resource.data.avgRating <= 5
+          && !exists(/databases/$(database)/documents/reviews/$(type + '_' + targetId + '_' + request.auth.uid))
+          && existsAfter(/databases/$(database)/documents/reviews/$(type + '_' + targetId + '_' + request.auth.uid));
+    }
+
+    // The reverse of the above, for deleting your OWN review: the listing's
+    // count goes down by exactly one, in the same write that removes your
+    // review (it exists before, and not after).
+    function isRatingRemoval(type, targetId) {
+      return isSignedIn()
+          && changesOnly(['avgRating', 'ratingCount'])
+          && request.resource.data.ratingCount == resource.data.ratingCount - 1
+          && request.resource.data.ratingCount >= 0
+          && request.resource.data.avgRating >= 0
+          && request.resource.data.avgRating <= 5
+          && exists(/databases/$(database)/documents/reviews/$(type + '_' + targetId + '_' + request.auth.uid))
+          && !existsAfter(/databases/$(database)/documents/reviews/$(type + '_' + targetId + '_' + request.auth.uid));
+    }
+
+    // ------------------------------------------------------------------
+    // Profile identity rules (used by /users below)
+    // ------------------------------------------------------------------
+
+    function sameField(field) {
+      return request.resource.data.get(field, null) == resource.data.get(field, null);
+    }
+
+    // First and last name required, middle optional, all short strings.
+    function validNames(d) {
+      return d.get('firstName', '') is string
+          && d.get('firstName', '').size() > 0
+          && d.get('firstName', '').size() <= 40
+          && d.get('lastName', '') is string
+          && d.get('lastName', '').size() > 0
+          && d.get('lastName', '').size() <= 40
+          && d.get('middleName', '') is string
+          && d.get('middleName', '').size() <= 40;
+    }
+
+    // At least 16 years old on the day of the write (judged on the server clock).
+    function oldEnough(dob) {
+      return dob is timestamp
+          && (request.time.year() - dob.year() > 16
+              || (request.time.year() - dob.year() == 16
+                  && (request.time.month() > dob.month()
+                      || (request.time.month() == dob.month()
+                          && request.time.day() >= dob.day()))));
+    }
+
+    function identityUnchanged() {
+      return sameField('firstName') && sameField('middleName') && sameField('lastName')
+          && sameField('name') && sameField('dob') && sameField('nameChangedAt');
+    }
+
+    // 60 days since the last name change (or never changed).
+    function nameCooldownOver() {
+      return !('nameChangedAt' in resource.data)
+          || resource.data.nameChangedAt + duration.value(60, 'd') <= request.time;
+    }
+
+    match /users/{userId} {
+      // Date of birth and email live here, so only the owner and admins can read.
+      allow read: if isOwnProfileAuthed(userId) || isAdmin();
+
+      // You can create only YOUR OWN profile, and never as an admin (admins are
+      // promoted by hand in the Firebase console).
+      allow create: if isOwnProfileAuthed(userId)
+                    && request.resource.data.role in ['student', 'business']
+                    && !('nameChangedAt' in request.resource.data)
+                    && (!('dob' in request.resource.data)
+                        || oldEnough(request.resource.data.dob))
+                    && (!('firstName' in request.resource.data)
+                        || validNames(request.resource.data));
+
+      allow update: if isOwnProfileAuthed(userId)
+                    && request.resource.data.role == resource.data.role
+                    && sameField('email')
+                    && (
+                         // nothing about identity changes
+                         identityUnchanged()
+                         // finishing a profile that has no date of birth yet
+                         || (!('dob' in resource.data)
+                             && oldEnough(request.resource.data.get('dob', null))
+                             && validNames(request.resource.data)
+                             && !('nameChangedAt' in request.resource.data))
+                         // changing the name: once per 60 days, date of birth never changes
+                         || (('dob' in resource.data)
+                             && sameField('dob')
+                             && validNames(request.resource.data)
+                             && nameCooldownOver()
+                             && request.resource.data.get('nameChangedAt', null) == request.time)
+                       );
+
+      // Removing your own account (used when someone is under the minimum age).
+      allow delete: if isOwnProfileAuthed(userId);
+    }
+
+    match /notices/{noticeId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /examPapers/{paperId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /rooms/{roomId} {
+      allow read: if isSignedIn();
+
+      allow create: if (isBusiness() || isAdmin())
+                    && request.resource.data.ownerId == request.auth.uid
+                    && (isAdmin()
+                        ? request.resource.data.verified == true
+                        : request.resource.data.verified == false);
+
+      allow update: if isAdmin()
+                    || (isOwner(resource.data.ownerId)
+                        && changesOnly([
+                             'title', 'description', 'price', 'address',
+                             'ownerPhone', 'photoUrls', 'amenities',
+                             'availability', 'verified'
+                           ])
+                        && verifiedNotRaised())
+                    || isRatingBump('room', roomId)
+                    || isRatingRemoval('room', roomId);
+
+      allow delete: if isAdmin() || isOwner(resource.data.ownerId);
+    }
+
+    match /restaurants/{restaurantId} {
+      allow read: if isSignedIn();
+
+      allow create: if (isBusiness() || isAdmin())
+                    && request.resource.data.ownerId == request.auth.uid
+                    && (isAdmin()
+                        ? request.resource.data.verified == true
+                        : request.resource.data.verified == false);
+
+      allow update: if isAdmin()
+                    || (isOwner(resource.data.ownerId)
+                        && changesOnly([
+                             'name', 'description', 'address', 'phone',
+                             'photoUrls', 'cuisineTags', 'verified'
+                           ])
+                        && verifiedNotRaised())
+                    || isRatingBump('restaurant', restaurantId)
+                    || isRatingRemoval('restaurant', restaurantId);
+
+      allow delete: if isAdmin() || isOwner(resource.data.ownerId);
+    }
+
+    // One review per user per listing: the document ID must be exactly
+    // <type>_<listingId>_<reviewerUid>, so a second review would target an
+    // existing document — and users can't update or delete reviews (the
+    // listing's rating summary wouldn't follow the change).
+    match /reviews/{reviewId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+                    && request.resource.data.userId == request.auth.uid
+                    && request.resource.data.targetType in ['room', 'restaurant']
+                    && reviewId == request.resource.data.targetType + '_' + request.resource.data.targetId + '_' + request.auth.uid
+                    && request.resource.data.rating >= 1
+                    && request.resource.data.rating <= 5
+                    && request.resource.data.comment is string
+                    && request.resource.data.comment.size() <= 2000;
+
+      allow update: if isAdmin();
+
+      // Admins can remove any review; you can remove your own (account deletion).
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    // Push-notification device tokens. Each user manages only their own;
+    // only admins can read them (the server looks up an owner's token with
+    // an admin's login when a listing is approved).
+    match /deviceTokens/{uid} {
+      allow read: if isAdmin();
+      allow create, update: if isOwner(uid)
+                            && request.resource.data.keys().hasOnly(['token', 'updatedAt'])
+                            && request.resource.data.token is string
+                            && request.resource.data.token.size() < 500;
+      allow delete: if isOwner(uid);
+    }
+
+    match /feedback/{feedbackId} {
+      allow create: if isSignedIn()
+                    && request.resource.data.userId == request.auth.uid
+                    && request.resource.data.message is string
+                    && request.resource.data.message.size() <= 8000;
+      // Admins see all feedback; you can read and delete your own (account deletion).
+      allow read, delete: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+    }
+  }
+}
