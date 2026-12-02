@@ -20,17 +20,9 @@ Google/Facebook/Phone/Email sign-in, admin-verified listings.
 - Admin verification queue — approve pending rooms, restaurants, and
   exam papers from one screen.
 - Profile — role badge, feedback form, sign out.
-
-## What's NOT built yet (natural next steps)
-
 - Push notifications (new notice posted, listing approved, etc.)
-- In-app chat between student and landlord/restaurant
 - Search/filter by price range, location, subject
 - Editing an existing room/restaurant listing (currently create-only)
-- Image compression before upload (currently relies on `imageQuality: 80`
-  from image_picker, which is a good start but large photos will
-  still be slow on poor campus wifi — worth revisiting once you have
-  real usage data)
 
 ---
 
