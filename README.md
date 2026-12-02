@@ -159,3 +159,9 @@ storage.rules   - deploy these
 - First-load shows a shimmer skeleton in the exact shape of the real
   content, instead of a blank screen or spinner that pops into a
   different layout once data arrives.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
